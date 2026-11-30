@@ -1,0 +1,110 @@
+package logo
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/url"
+	"strings"
+	"time"
+
+	"golang.org/x/net/idna"
+	"golang.org/x/net/publicsuffix"
+	"golang.org/x/sync/singleflight"
+
+	"anthillslogo/internal/cache"
+	"anthillslogo/internal/site"
+)
+
+var ErrBadDomain = errors.New("invalid domain")
+
+type Config struct {
+	CacheBytes    int64
+	TTL           time.Duration
+	NegativeTTL   time.Duration
+	ErrorTTL      time.Duration
+	LookupTimeout time.Duration
+}
+
+type Service struct {
+	cfg    Config
+	finder *site.Finder
+	cache  *cache.LRU[*site.Result]
+	flight singleflight.Group
+}
+
+func NewService(cfg Config, finder *site.Finder) *Service {
+	return &Service{
+		cfg:    cfg,
+		finder: finder,
+		cache:  cache.New[*site.Result](cfg.CacheBytes),
+	}
+}
+
+func (s *Service) Lookup(ctx context.Context, rawDomain string) (res *site.Result, cached bool, err error) {
+	domain, err := NormalizeDomain(rawDomain)
+	if err != nil {
+		return nil, false, err
+	}
+	if r, ok := s.cache.Get(domain); ok {
+		return r, true, nil
+	}
+	ch := s.flight.DoChan(domain, func() (any, error) {
+		lctx, cancel := context.WithTimeout(context.Background(), s.cfg.LookupTimeout)
+		defer cancel()
+		r := s.finder.Lookup(lctx, domain)
+		s.cache.Set(domain, r, resultSize(r), s.ttl(r))
+		return r, nil
+	})
+	select {
+	case out := <-ch:
+		return out.Val.(*site.Result), false, out.Err
+	case <-ctx.Done():
+		return nil, false, ctx.Err()
+	}
+}
+
+func (s *Service) CacheStats() (items int, used, max int64) {
+	return s.cache.Stats()
+}
+
+func (s *Service) ttl(r *site.Result) time.Duration {
+	switch {
+	case r.Best != nil:
+		return s.cfg.TTL
+	case r.Transient:
+		return s.cfg.ErrorTTL
+	default:
+		return s.cfg.NegativeTTL
+	}
+}
+
+func resultSize(r *site.Result) int64 {
+	size := int64(1024 + 512*len(r.Candidates))
+	if r.Best != nil {
+		size += int64(len(r.Best.Data))
+	}
+	return size
+}
+
+func NormalizeDomain(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	if !strings.Contains(s, "://") {
+		s = "http://" + s
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Hostname() == "" {
+		return "", ErrBadDomain
+	}
+	host, err := idna.Lookup.ToASCII(strings.TrimSuffix(u.Hostname(), "."))
+	if err != nil || net.ParseIP(host) != nil {
+		return "", ErrBadDomain
+	}
+	if _, err := publicsuffix.EffectiveTLDPlusOne(host); err != nil {
+		return "", ErrBadDomain
+	}
+	if suffix, icann := publicsuffix.PublicSuffix(host); !icann && !strings.Contains(suffix, ".") {
+		return "", ErrBadDomain
+	}
+	return strings.TrimPrefix(host, "www."), nil
+}
