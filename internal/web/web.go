@@ -1,7 +1,8 @@
-package server
+package web
 
 import (
 	"bytes"
+	"context"
 	"embed"
 	"errors"
 	"fmt"
@@ -11,12 +12,11 @@ import (
 	"strings"
 	"time"
 
-	"anthillslogo/internal/logo"
-	"anthillslogo/internal/site"
+	"anthillslogo/internal/core"
 )
 
-//go:embed web/index.html
-var webFS embed.FS
+//go:embed templates/index.html
+var templatesFS embed.FS
 
 var pageTmpl = template.Must(template.New("index.html").Funcs(template.FuncMap{
 	"kb": func(n int) string {
@@ -38,23 +38,35 @@ var pageTmpl = template.Must(template.New("index.html").Funcs(template.FuncMap{
 		}
 		return strings.ToUpper(f)
 	},
-}).ParseFS(webFS, "web/index.html"))
+}).ParseFS(templatesFS, "templates/index.html"))
+
+type Service interface {
+	Lookup(ctx context.Context, domain string) (*core.Result, bool, error)
+}
+
+type handler struct {
+	svc Service
+}
+
+func Register(mux *http.ServeMux, svc Service) {
+	h := &handler{svc: svc}
+	mux.HandleFunc("GET /{$}", h.index)
+}
 
 type pageData struct {
 	Input   string
-	Result  *site.Result
+	Result  *core.Result
 	Cached  bool
 	Elapsed time.Duration
 	Error   string
 	Notice  string
 }
 
-func (s *Server) index(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	data := pageData{Input: strings.TrimSpace(q.Get("q"))}
+func (h *handler) index(w http.ResponseWriter, r *http.Request) {
+	data := pageData{Input: strings.TrimSpace(r.URL.Query().Get("q"))}
 
 	if data.Input != "" {
-		if _, err := logo.NormalizeDomain(data.Input); err != nil {
+		if _, err := core.NormalizeDomain(data.Input); err != nil {
 			if strings.Contains(data.Input, ".") {
 				data.Error = "Invalid domain: " + data.Input
 			} else {
@@ -62,9 +74,9 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 			}
 		} else {
 			start := time.Now()
-			res, cached, err := s.svc.Lookup(r.Context(), data.Input)
+			res, cached, err := h.svc.Lookup(r.Context(), data.Input)
 			switch {
-			case errors.Is(err, logo.ErrBadDomain):
+			case errors.Is(err, core.ErrBadDomain):
 				data.Error = "Invalid domain: " + data.Input
 			case err != nil:
 				data.Error = "Lookup failed: " + err.Error()

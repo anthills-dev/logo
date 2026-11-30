@@ -1,4 +1,4 @@
-package logo
+package core
 
 import (
 	"context"
@@ -12,11 +12,14 @@ import (
 	"golang.org/x/net/publicsuffix"
 	"golang.org/x/sync/singleflight"
 
-	"anthillslogo/internal/cache"
-	"anthillslogo/internal/site"
+	"anthillslogo/internal/core/cache"
 )
 
 var ErrBadDomain = errors.New("invalid domain")
+
+type Finder interface {
+	Lookup(ctx context.Context, domain string) *Result
+}
 
 type Config struct {
 	CacheBytes    int64
@@ -28,20 +31,20 @@ type Config struct {
 
 type Service struct {
 	cfg    Config
-	finder *site.Finder
-	cache  *cache.LRU[*site.Result]
+	finder Finder
+	cache  *cache.LRU[*Result]
 	flight singleflight.Group
 }
 
-func NewService(cfg Config, finder *site.Finder) *Service {
+func NewService(cfg Config, finder Finder) *Service {
 	return &Service{
 		cfg:    cfg,
 		finder: finder,
-		cache:  cache.New[*site.Result](cfg.CacheBytes),
+		cache:  cache.New[*Result](cfg.CacheBytes),
 	}
 }
 
-func (s *Service) Lookup(ctx context.Context, rawDomain string) (res *site.Result, cached bool, err error) {
+func (s *Service) Lookup(ctx context.Context, rawDomain string) (res *Result, cached bool, err error) {
 	domain, err := NormalizeDomain(rawDomain)
 	if err != nil {
 		return nil, false, err
@@ -58,7 +61,7 @@ func (s *Service) Lookup(ctx context.Context, rawDomain string) (res *site.Resul
 	})
 	select {
 	case out := <-ch:
-		return out.Val.(*site.Result), false, out.Err
+		return out.Val.(*Result), false, out.Err
 	case <-ctx.Done():
 		return nil, false, ctx.Err()
 	}
@@ -68,7 +71,7 @@ func (s *Service) CacheStats() (items int, used, max int64) {
 	return s.cache.Stats()
 }
 
-func (s *Service) ttl(r *site.Result) time.Duration {
+func (s *Service) ttl(r *Result) time.Duration {
 	switch {
 	case r.Best != nil:
 		return s.cfg.TTL
@@ -79,7 +82,7 @@ func (s *Service) ttl(r *site.Result) time.Duration {
 	}
 }
 
-func resultSize(r *site.Result) int64 {
+func resultSize(r *Result) int64 {
 	size := int64(1024 + 512*len(r.Candidates))
 	if r.Best != nil {
 		size += int64(len(r.Best.Data))

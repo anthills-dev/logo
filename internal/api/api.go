@@ -1,33 +1,34 @@
-package server
+package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
 	"time"
 
-	"anthillslogo/internal/logo"
-	"anthillslogo/internal/site"
+	"anthillslogo/internal/core"
 )
 
-type Server struct {
-	svc *logo.Service
+type Service interface {
+	Lookup(ctx context.Context, domain string) (*core.Result, bool, error)
+	CacheStats() (items int, used, max int64)
 }
 
-func New(svc *logo.Service) http.Handler {
-	s := &Server{svc: svc}
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", s.index)
-	mux.HandleFunc("GET /logo", s.logo)
-	mux.HandleFunc("GET /api/logo", s.apiLogo)
-	mux.HandleFunc("GET /healthz", s.health)
-	return logRequests(mux)
+type handler struct {
+	svc Service
 }
 
-type apiLogo struct {
+func Register(mux *http.ServeMux, svc Service) {
+	h := &handler{svc: svc}
+	mux.HandleFunc("GET /logo", h.logo)
+	mux.HandleFunc("GET /api/logo", h.apiLogo)
+	mux.HandleFunc("GET /healthz", h.health)
+}
+
+type logoInfo struct {
 	Href   string `json:"href"`
 	Source string `json:"source"`
 	Rel    string `json:"rel"`
@@ -37,24 +38,24 @@ type apiLogo struct {
 	Bytes  int    `json:"bytes"`
 }
 
-type apiResponse struct {
+type logoResponse struct {
 	Domain     string           `json:"domain"`
 	Found      bool             `json:"found"`
 	Cached     bool             `json:"cached"`
 	Page       string           `json:"page,omitempty"`
-	Logo       *apiLogo         `json:"logo,omitempty"`
+	Logo       *logoInfo        `json:"logo,omitempty"`
 	Error      string           `json:"error,omitempty"`
-	Candidates []site.Candidate `json:"candidates"`
+	Candidates []core.Candidate `json:"candidates"`
 	FetchedAt  time.Time        `json:"fetchedAt"`
 }
 
-func (s *Server) logo(w http.ResponseWriter, r *http.Request) {
+func (h *handler) logo(w http.ResponseWriter, r *http.Request) {
 	domain, status, msg := target(r)
 	if status != 0 {
 		http.Error(w, msg, status)
 		return
 	}
-	res, cached, err := s.svc.Lookup(r.Context(), domain)
+	res, cached, err := h.svc.Lookup(r.Context(), domain)
 	if err != nil {
 		status, msg := lookupError(err)
 		http.Error(w, msg, status)
@@ -64,28 +65,28 @@ func (s *Server) logo(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "logo not found", http.StatusNotFound)
 		return
 	}
-	h := w.Header()
-	h.Set("Content-Type", res.Best.MIME)
-	h.Set("Content-Length", strconv.Itoa(len(res.Best.Data)))
-	h.Set("Cache-Control", "public, max-age=86400")
-	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("X-Logo-Cache", cacheHeader(cached))
+	hdr := w.Header()
+	hdr.Set("Content-Type", res.Best.MIME)
+	hdr.Set("Content-Length", strconv.Itoa(len(res.Best.Data)))
+	hdr.Set("Cache-Control", "public, max-age=86400")
+	hdr.Set("X-Content-Type-Options", "nosniff")
+	hdr.Set("X-Logo-Cache", cacheHeader(cached))
 	w.Write(res.Best.Data)
 }
 
-func (s *Server) apiLogo(w http.ResponseWriter, r *http.Request) {
+func (h *handler) apiLogo(w http.ResponseWriter, r *http.Request) {
 	domain, status, msg := target(r)
 	if status != 0 {
 		writeJSON(w, status, map[string]string{"error": msg})
 		return
 	}
-	res, cached, err := s.svc.Lookup(r.Context(), domain)
+	res, cached, err := h.svc.Lookup(r.Context(), domain)
 	if err != nil {
 		status, msg := lookupError(err)
 		writeJSON(w, status, map[string]string{"error": msg})
 		return
 	}
-	out := apiResponse{
+	out := logoResponse{
 		Domain:     res.Domain,
 		Found:      res.Best != nil,
 		Cached:     cached,
@@ -95,10 +96,10 @@ func (s *Server) apiLogo(w http.ResponseWriter, r *http.Request) {
 		FetchedAt:  res.FetchedAt,
 	}
 	if out.Candidates == nil {
-		out.Candidates = []site.Candidate{}
+		out.Candidates = []core.Candidate{}
 	}
 	if b := res.Best; b != nil {
-		out.Logo = &apiLogo{
+		out.Logo = &logoInfo{
 			Href:   "/logo?domain=" + url.QueryEscape(res.Domain),
 			Source: b.URL,
 			Rel:    b.Rel,
@@ -112,8 +113,8 @@ func (s *Server) apiLogo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
-	items, used, max := s.svc.CacheStats()
+func (h *handler) health(w http.ResponseWriter, _ *http.Request) {
+	items, used, max := h.svc.CacheStats()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "cache": map[string]int64{"items": int64(items), "bytes": used, "maxBytes": max}})
 }
 
@@ -130,7 +131,7 @@ func target(r *http.Request) (domain string, status int, msg string) {
 }
 
 func lookupError(err error) (int, string) {
-	if errors.Is(err, logo.ErrBadDomain) {
+	if errors.Is(err, core.ErrBadDomain) {
 		return http.StatusBadRequest, err.Error()
 	}
 	return http.StatusGatewayTimeout, err.Error()
@@ -150,23 +151,4 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")
 	enc.Encode(v)
-}
-
-type statusRecorder struct {
-	http.ResponseWriter
-	status int
-}
-
-func (r *statusRecorder) WriteHeader(code int) {
-	r.status = code
-	r.ResponseWriter.WriteHeader(code)
-}
-
-func logRequests(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		start := time.Now()
-		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
-		next.ServeHTTP(rec, r)
-		slog.Info("request", "method", r.Method, "uri", r.URL.RequestURI(), "status", rec.status, "dur", time.Since(start).Round(time.Millisecond))
-	})
 }

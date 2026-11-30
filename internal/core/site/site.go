@@ -17,32 +17,12 @@ import (
 	"golang.org/x/net/html/atom"
 	"golang.org/x/sync/errgroup"
 
-	"anthillslogo/internal/imgmeta"
-	"anthillslogo/internal/netx"
+	"anthillslogo/internal/core"
+	"anthillslogo/internal/core/imgmeta"
+	"anthillslogo/internal/core/netx"
 )
 
-type Candidate struct {
-	URL    string  `json:"url"`
-	Rel    string  `json:"rel"`
-	Sizes  string  `json:"sizes,omitempty"`
-	MIME   string  `json:"mime,omitempty"`
-	Width  int     `json:"width,omitempty"`
-	Height int     `json:"height,omitempty"`
-	Bytes  int     `json:"bytes,omitempty"`
-	Score  float64 `json:"score,omitempty"`
-	Error  string  `json:"error,omitempty"`
-	Data   []byte  `json:"-"`
-}
-
-type Result struct {
-	Domain     string
-	Page       string
-	Best       *Candidate
-	Candidates []Candidate
-	Error      string
-	Transient  bool
-	FetchedAt  time.Time
-}
+type Candidate = core.Candidate
 
 type Finder struct {
 	client        *netx.Client
@@ -59,8 +39,8 @@ const (
 	acceptImage = "image/webp,image/png,image/*;q=0.8,*/*;q=0.5"
 )
 
-func (f *Finder) Lookup(ctx context.Context, domain string) *Result {
-	res := &Result{Domain: domain, FetchedAt: time.Now()}
+func (f *Finder) Lookup(ctx context.Context, domain string) *core.Result {
+	res := &core.Result{Domain: domain, FetchedAt: time.Now()}
 
 	page, err := f.fetchPage(ctx, domain)
 	if err != nil {

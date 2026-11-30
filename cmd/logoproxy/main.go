@@ -11,16 +11,17 @@ import (
 	"syscall"
 	"time"
 
-	"anthillslogo/internal/logo"
-	"anthillslogo/internal/netx"
-	"anthillslogo/internal/server"
-	"anthillslogo/internal/site"
+	"anthillslogo/internal/api"
+	"anthillslogo/internal/core"
+	"anthillslogo/internal/core/netx"
+	"anthillslogo/internal/core/site"
+	"anthillslogo/internal/web"
 )
 
 func main() {
 	addr := envString("ADDR", ":8080")
 	fetchTimeout := envDuration("FETCH_TIMEOUT", 5*time.Second)
-	cfg := logo.Config{
+	cfg := core.Config{
 		CacheBytes:    int64(envInt("CACHE_MAX_MB", 256)) << 20,
 		TTL:           envDuration("CACHE_TTL", 7*24*time.Hour),
 		NegativeTTL:   envDuration("CACHE_NEGATIVE_TTL", 24*time.Hour),
@@ -29,11 +30,15 @@ func main() {
 	}
 
 	finder := site.NewFinder(netx.New(fetchTimeout), envInt("MAX_CANDIDATES", 8), envInt("FETCH_PARALLELISM", 4))
-	svc := logo.NewService(cfg, finder)
+	svc := core.NewService(cfg, finder)
+
+	mux := http.NewServeMux()
+	api.Register(mux, svc)
+	web.Register(mux, svc)
 
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           server.New(svc),
+		Handler:           logRequests(mux),
 		ReadHeaderTimeout: 5 * time.Second,
 		WriteTimeout:      cfg.LookupTimeout + 10*time.Second,
 		IdleTimeout:       60 * time.Second,
@@ -54,6 +59,25 @@ func main() {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	srv.Shutdown(shutdownCtx)
+}
+
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (r *statusRecorder) WriteHeader(code int) {
+	r.status = code
+	r.ResponseWriter.WriteHeader(code)
+}
+
+func logRequests(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		next.ServeHTTP(rec, r)
+		slog.Info("request", "method", r.Method, "uri", r.URL.RequestURI(), "status", rec.status, "dur", time.Since(start).Round(time.Millisecond))
+	})
 }
 
 func envString(key, def string) string {
