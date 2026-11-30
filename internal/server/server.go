@@ -20,6 +20,7 @@ type Server struct {
 func New(svc *logo.Service) http.Handler {
 	s := &Server{svc: svc}
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", s.index)
 	mux.HandleFunc("GET /logo", s.logo)
 	mux.HandleFunc("GET /api/logo", s.apiLogo)
 	mux.HandleFunc("GET /healthz", s.health)

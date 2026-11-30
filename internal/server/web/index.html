@@ -1,0 +1,240 @@
+{{define "i-search"}}<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>{{end}}
+{{define "i-x"}}<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>{{end}}
+{{define "i-image"}}<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/></svg>{{end}}
+{{define "i-alert"}}<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>{{end}}
+{{define "i-info"}}<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>{{end}}
+{{define "i-clock"}}<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>{{end}}
+{{define "i-external"}}<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>{{end}}
+{{define "i-braces"}}<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5a2 2 0 0 0 2 2h1"/><path d="M16 21h1a2 2 0 0 0 2-2v-5a2 2 0 0 1 2-2 2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1"/></svg>{{end}}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{with .Result}}{{.Domain}} · {{end}}Anthills Logo</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
+<style>
+:root {
+  color-scheme: light;
+  --bg: #ffffff;
+  --bg-elev: #fafafa;
+  --bg-sunk: #f4f4f5;
+  --fg: #0a0a0a;
+  --fg-muted: #6b6b70;
+  --fg-faint: #9b9ba1;
+  --border: #e6e6e8;
+  --border-strong: #d4d4d8;
+  --btn-bg: #0a0a0a;
+  --btn-fg: #ffffff;
+  --bad: #b4534b;
+  --bad-bg: #fbf4f3;
+  --bad-border: #efd9d6;
+  --checker: #f1f1f3;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #08080a;
+    --bg-elev: #101013;
+    --bg-sunk: #16161a;
+    --fg: #f5f5f6;
+    --fg-muted: #9a9aa2;
+    --fg-faint: #6a6a73;
+    --border: #232329;
+    --border-strong: #32323a;
+    --btn-bg: #f5f5f6;
+    --btn-fg: #08080a;
+    --bad: #d68a82;
+    --bad-bg: #1a1213;
+    --bad-border: #3a2624;
+    --checker: #16161a;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 400 15px/1.6 "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+a { color: inherit; text-decoration: none; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
+.num { font-variant-numeric: tabular-nums; }
+.ic { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+:focus-visible { outline: 2px solid var(--fg); outline-offset: 3px; }
+
+.container { max-width: 960px; margin-inline: auto; padding-inline: 24px; }
+
+.topbar { position: sticky; top: 0; z-index: 50; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--bg) 82%, transparent); backdrop-filter: saturate(180%) blur(14px); -webkit-backdrop-filter: saturate(180%) blur(14px); }
+.topbar .container { height: 68px; display: flex; align-items: center; gap: 28px; }
+.logo { display: inline-flex; align-items: center; gap: 10px; font-size: 1.0625rem; font-weight: 600; letter-spacing: -0.03em; white-space: nowrap; }
+.logo-mark { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; background: var(--btn-bg); color: var(--btn-fg); }
+.logo-mark .ic { width: 13px; height: 13px; }
+.search { position: relative; flex: 1; max-width: 520px; display: flex; align-items: center; }
+.search > .ic { position: absolute; left: 15px; color: var(--fg-faint); pointer-events: none; }
+.search input { width: 100%; height: 40px; padding: 0 40px 0 40px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg-elev); color: var(--fg); font: inherit; font-size: .9375rem; letter-spacing: -0.01em; transition: border-color .2s, background-color .2s; }
+.search input::placeholder { color: var(--fg-faint); }
+.search input:hover { border-color: var(--border-strong); }
+.search input:focus { outline: 0; border-color: var(--fg-faint); background: var(--bg); }
+.clear { position: absolute; right: 6px; width: 28px; height: 28px; border-radius: 999px; display: grid; place-items: center; color: var(--fg-muted); }
+.clear:hover { background: var(--bg-sunk); color: var(--fg); }
+
+main { padding-block: 40px 88px; }
+
+.alert { display: flex; gap: 12px; align-items: flex-start; padding: 14px 18px; margin-bottom: 16px; border: 1px solid var(--border); border-radius: 14px; background: var(--bg-elev); color: var(--fg-muted); }
+.alert .ic { margin-top: 4px; }
+.alert.error { background: var(--bad-bg); border-color: var(--bad-border); color: var(--fg); }
+.alert.error .ic { color: var(--bad); }
+
+.card { background: var(--bg-elev); border: 1px solid var(--border); border-radius: 18px; overflow: hidden; }
+.card + .card { margin-top: 16px; }
+.eyebrow { display: flex; align-items: center; gap: 8px; padding: 18px 24px 0; font-size: 12px; font-weight: 500; letter-spacing: .08em; text-transform: uppercase; color: var(--fg-muted); }
+.eyebrow .count { color: var(--fg-faint); }
+
+.stage { background-color: var(--bg); background-image: repeating-conic-gradient(var(--checker) 0 25%, transparent 0 50%); background-size: 14px 14px; }
+.hero { display: grid; grid-template-columns: 192px minmax(0, 1fr); gap: 32px; align-items: center; padding: 28px; }
+.preview { width: 192px; height: 192px; border: 1px solid var(--border); border-radius: 16px; display: grid; place-items: center; overflow: hidden; }
+.preview img { width: 128px; height: 128px; object-fit: contain; }
+.preview img.pixel { image-rendering: pixelated; }
+.preview .none { display: grid; justify-items: center; gap: 8px; color: var(--fg-faint); font-size: .875rem; }
+.preview .none .ic { width: 22px; height: 22px; }
+.headline { margin: 0; font-size: 2rem; line-height: 1.08; font-weight: 500; letter-spacing: -0.035em; word-break: break-all; text-wrap: balance; }
+.supporting { margin-top: 10px; color: var(--fg-muted); font-size: .9375rem; }
+.badges { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+.badge { display: inline-flex; align-items: center; gap: 8px; height: 30px; padding-inline: 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg); color: var(--fg); font-size: .8125rem; white-space: nowrap; }
+.badge .ic { width: 14px; height: 14px; color: var(--fg-faint); }
+.badge.sm { height: 22px; padding-inline: 9px; gap: 6px; font-size: .75rem; font-weight: 500; letter-spacing: .04em; text-transform: uppercase; color: var(--fg-muted); }
+.dot { width: 6px; height: 6px; border-radius: 50%; background: var(--fg); }
+.dot.bad { background: var(--bad); }
+.actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 24px; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 38px; padding-inline: 18px; border-radius: 999px; font-size: .875rem; font-weight: 500; letter-spacing: -0.01em; white-space: nowrap; transition: opacity .2s, background-color .2s, border-color .2s, transform .1s; }
+.btn:active { transform: scale(.97); }
+.btn .ic { width: 15px; height: 15px; }
+.btn-primary { background: var(--btn-bg); color: var(--btn-fg); }
+.btn-primary:hover { opacity: .86; }
+.btn-ghost { border: 1px solid var(--border-strong); color: var(--fg); }
+.btn-ghost:hover { background: var(--bg-sunk); border-color: var(--fg-faint); }
+
+.kv { margin: 12px 0 0; }
+.kv-row { display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 20px; padding: 13px 24px; }
+.kv-row + .kv-row { border-top: 1px solid var(--border); }
+.kv dt { color: var(--fg-muted); font-size: .875rem; }
+.kv dd { margin: 0; min-width: 0; word-break: break-all; white-space: pre-line; }
+.kv dd a:hover { color: var(--fg-muted); }
+.kv dd.err { color: var(--bad); }
+
+.list { list-style: none; margin: 12px 0 0; padding: 0; }
+.list li { display: flex; align-items: center; gap: 16px; padding: 14px 24px; transition: background-color .2s; }
+.list li + li { border-top: 1px solid var(--border); }
+.list li:hover { background: var(--bg-sunk); }
+.thumb { width: 44px; height: 44px; flex: none; border: 1px solid var(--border); border-radius: 12px; display: grid; place-items: center; overflow: hidden; color: var(--bad); }
+.thumb img { max-width: 28px; max-height: 28px; }
+.list .text { flex: 1; min-width: 0; }
+.list .h { display: flex; align-items: center; gap: 10px; font-weight: 500; letter-spacing: -0.01em; }
+.list .s { color: var(--fg-muted); font-size: .875rem; }
+.list .s.err { color: var(--bad); white-space: pre-line; }
+.list .u { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-faint); }
+.list .u a:hover { color: var(--fg-muted); }
+.score { min-width: 56px; text-align: right; color: var(--fg-faint); font-size: .75rem; letter-spacing: .06em; text-transform: uppercase; }
+.score b { display: block; color: var(--fg); font-size: 1.25rem; font-weight: 500; letter-spacing: -0.03em; text-transform: none; }
+
+.empty { padding: 88px 24px; text-align: center; border: 1px dashed var(--border-strong); border-radius: 18px; }
+.empty-ic { width: 44px; height: 44px; margin: 0 auto 20px; border: 1px solid var(--border); border-radius: 12px; display: grid; place-items: center; background: var(--bg-elev); color: var(--fg-muted); }
+.empty-ic .ic { width: 18px; height: 18px; }
+.empty h1 { margin: 0 0 8px; font-size: 1.5rem; line-height: 1.08; font-weight: 500; letter-spacing: -0.03em; }
+.empty p { margin: 0 auto; max-width: 46ch; color: var(--fg-muted); }
+
+@media (max-width: 720px) {
+  .container { padding-inline: 20px; }
+  .topbar .container { gap: 14px; }
+  .logo-name { display: none; }
+  main { padding-block: 24px 64px; }
+  .hero { grid-template-columns: 1fr; justify-items: center; text-align: center; padding: 22px; }
+  .badges, .actions { justify-content: center; }
+  .eyebrow { padding-inline: 20px; }
+  .kv-row { grid-template-columns: 1fr; gap: 2px; padding-inline: 20px; }
+  .list li { padding-inline: 20px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; }
+}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="container">
+    <a class="logo" href="/"><span class="logo-mark">{{template "i-image"}}</span><span class="logo-name">Anthills Logo</span></a>
+    <form class="search" method="get" action="/" role="search">
+      {{template "i-search"}}
+      <input type="text" name="q" value="{{.Input}}" placeholder="Domain or URL" aria-label="Domain or URL" autocomplete="off" spellcheck="false" {{if not .Input}}autofocus{{end}}>
+      {{if .Input}}<a class="clear" href="/" aria-label="Clear">{{template "i-x"}}</a>{{end}}
+    </form>
+  </div>
+</header>
+
+<main class="container">
+  {{if .Error}}<div class="alert error">{{template "i-alert"}}<div>{{.Error}}</div></div>{{end}}
+  {{if .Notice}}<div class="alert">{{template "i-info"}}<div>{{.Notice}}</div></div>{{end}}
+
+  {{with .Result}}
+  <section class="card">
+    <div class="hero">
+      <div class="preview stage">
+        {{if .Best}}<img src="/logo?domain={{.Domain}}" alt="{{.Domain}} logo"{{if lt .Best.Width 64}} class="pixel"{{end}}>
+        {{else}}<div class="none">{{template "i-image"}}No logo</div>{{end}}
+      </div>
+      <div>
+        <h1 class="headline">{{.Domain}}</h1>
+        <div class="supporting">{{if .Best}}<span class="num">{{.Best.Width}} × {{.Best.Height}}</span> · {{format .Best.MIME}} · {{kb .Best.Bytes}}{{else}}Nothing usable found{{end}}</div>
+        <div class="badges">
+          {{if .Best}}<span class="badge"><span class="dot"></span>Found</span>{{else}}<span class="badge"><span class="dot bad"></span>Not found</span>{{end}}
+          <span class="badge">{{template "i-clock"}}{{if $.Cached}}Cached{{else}}{{ms $.Elapsed}}{{end}}</span>
+        </div>
+        <div class="actions">
+          {{if .Best}}<a class="btn btn-primary" href="/logo?domain={{.Domain}}" target="_blank">{{template "i-external"}}Open image</a>{{end}}
+          <a class="btn btn-ghost" href="/api/logo?domain={{.Domain}}" target="_blank">{{template "i-braces"}}JSON</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="eyebrow">Details</div>
+    <dl class="kv">
+      {{if .Best}}<div class="kv-row"><dt>Source</dt><dd class="mono">{{.Best.Rel}} · <a href="{{.Best.URL}}" target="_blank" rel="noreferrer">{{.Best.URL}}</a></dd></div>{{end}}
+      {{if .Page}}<div class="kv-row"><dt>Page</dt><dd class="mono"><a href="{{.Page}}" target="_blank" rel="noreferrer">{{.Page}}</a></dd></div>{{end}}
+      {{if .Error}}<div class="kv-row"><dt>Error</dt><dd class="mono err">{{.Error}}</dd></div>{{end}}
+      <div class="kv-row"><dt>Checked</dt><dd>{{.FetchedAt.Format "Jan 2, 2006, 15:04:05"}}</dd></div>
+      <div class="kv-row"><dt>API</dt><dd class="mono">/logo?domain={{.Domain}}</dd></div>
+    </dl>
+  </section>
+
+  {{if .Candidates}}
+  <section class="card">
+    <div class="eyebrow">Candidates <span class="count">{{len .Candidates}}</span></div>
+    <ul class="list">
+      {{range $i, $c := .Candidates}}
+      <li>
+        <div class="thumb stage">{{if $c.Error}}{{template "i-alert"}}{{else}}<img src="{{$c.URL}}" referrerpolicy="no-referrer" loading="lazy" alt="">{{end}}</div>
+        <div class="text">
+          <div class="h">{{$c.Rel}}{{if not $c.Error}} <span class="num">· {{$c.Width}} × {{$c.Height}}</span>{{end}}{{if and (eq $i 0) $.Result.Best}}<span class="badge sm"><span class="dot"></span>Selected</span>{{end}}</div>
+          {{if $c.Error}}<div class="s err">{{$c.Error}}</div>
+          {{else}}<div class="s">{{format $c.MIME}} · {{kb $c.Bytes}}{{if $c.Sizes}} · sizes {{$c.Sizes}}{{end}}</div>{{end}}
+          <div class="u mono"><a href="{{$c.URL}}" target="_blank" rel="noreferrer" title="{{$c.URL}}">{{$c.URL}}</a></div>
+        </div>
+        {{if not $c.Error}}<div class="score num"><b>{{printf "%.0f" $c.Score}}</b>score</div>{{end}}
+      </li>
+      {{end}}
+    </ul>
+  </section>
+  {{end}}
+
+  {{else}}
+  {{if not (or .Error .Notice)}}
+  <div class="empty">
+    <div class="empty-ic">{{template "i-search"}}</div>
+    <h1>Look up a logo</h1>
+    <p>Enter a domain or URL to see which icon is picked from the site's HTML.</p>
+  </div>
+  {{end}}
+  {{end}}
+</main>
+</body>
+</html>
