@@ -50,7 +50,19 @@ func (f *Finder) Lookup(ctx context.Context, domain string) *core.Result {
 	}
 	res.Page = page.URL.String()
 
-	cands := extractIcons(page.Body, page.URL)
+	refs := parsePage(page.Body, page.URL)
+	cands := refs.icons
+	if refs.manifest != nil {
+		cands = append(cands, f.manifestIcons(ctx, refs.manifest)...)
+	}
+	cands = append(cands, refs.logos...)
+	seen := map[string]bool{}
+	cands = slices.DeleteFunc(cands, func(c Candidate) bool {
+		dup := seen[c.URL]
+		seen[c.URL] = true
+		return dup
+	})
+	sort.SliceStable(cands, func(i, j int) bool { return declaredSize(cands[i]) > declaredSize(cands[j]) })
 	if len(cands) == 0 {
 		cands = []Candidate{{URL: page.URL.ResolveReference(&url.URL{Path: "/favicon.ico"}).String(), Rel: "favicon.ico"}}
 	}
@@ -147,7 +159,7 @@ func (f *Finder) load(ctx context.Context, c *Candidate) {
 func score(info imgmeta.Info, rel string) float64 {
 	side, long := min(info.Width, info.Height), max(info.Width, info.Height)
 	s := float64(min(side, 512)) * float64(side) / float64(long)
-	if rel == "apple-touch-icon" {
+	if rel == "apple-touch-icon" || rel == "manifest" {
 		s *= 1.1
 	}
 	if side < 16 {
@@ -159,54 +171,69 @@ func score(info imgmeta.Info, rel string) float64 {
 	return math.Round(s*100) / 100
 }
 
-func extractIcons(body []byte, pageURL *url.URL) []Candidate {
+type pageRefs struct {
+	icons    []Candidate
+	manifest *url.URL
+	logos    []Candidate
+}
+
+func parsePage(body []byte, pageURL *url.URL) pageRefs {
 	base := pageURL
-	seen := map[string]bool{}
-	var out []Candidate
+	inHead := true
+	var refs pageRefs
 
 	z := html.NewTokenizer(bytes.NewReader(body))
-loop:
 	for {
 		switch z.Next() {
 		case html.ErrorToken:
-			break loop
+			return refs
 		case html.EndTagToken:
-			if t := z.Token(); t.DataAtom == atom.Head {
-				break loop
+			if z.Token().DataAtom == atom.Head {
+				inHead = false
 			}
 		case html.StartTagToken, html.SelfClosingTagToken:
 			t := z.Token()
 			switch t.DataAtom {
 			case atom.Body:
-				break loop
+				inHead = false
 			case atom.Base:
-				if u, err := pageURL.Parse(attr(t, "href")); err == nil && attr(t, "href") != "" {
+				if u, ok := resolveHTTP(pageURL, attr(t, "href")); ok && inHead {
 					base = u
 				}
 			case atom.Link:
-				if c, ok := iconCandidate(t, base); ok && !seen[c.URL] {
-					seen[c.URL] = true
-					out = append(out, c)
+				if !inHead {
+					continue
+				}
+				if slices.Contains(strings.Fields(strings.ToLower(attr(t, "rel"))), "manifest") {
+					if u, ok := resolveHTTP(base, attr(t, "href")); ok && refs.manifest == nil {
+						refs.manifest = u
+					}
+				} else if c, ok := iconCandidate(t, base); ok {
+					refs.icons = append(refs.icons, c)
+				}
+			case atom.Script:
+				if !strings.EqualFold(strings.TrimSpace(attr(t, "type")), "application/ld+json") || z.Next() != html.TextToken {
+					continue
+				}
+				for _, s := range ldLogos(z.Text()) {
+					if u, ok := resolveHTTP(base, s); ok {
+						refs.logos = append(refs.logos, Candidate{URL: u.String(), Rel: "ld-logo"})
+					}
 				}
 			}
 		}
 	}
-
-	sort.SliceStable(out, func(i, j int) bool { return declaredSize(out[i]) > declaredSize(out[j]) })
-	return out
 }
 
 func iconCandidate(t html.Token, base *url.URL) (Candidate, bool) {
 	rel := iconRel(attr(t, "rel"))
-	href := strings.TrimSpace(attr(t, "href"))
-	if rel == "" || href == "" {
+	if rel == "" {
 		return Candidate{}, false
 	}
-	u, err := base.Parse(href)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+	u, ok := resolveHTTP(base, attr(t, "href"))
+	if !ok {
 		return Candidate{}, false
 	}
-	u.Fragment = ""
 	return Candidate{URL: u.String(), Rel: rel, Sizes: attr(t, "sizes")}, true
 }
 
