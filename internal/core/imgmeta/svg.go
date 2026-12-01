@@ -13,7 +13,8 @@ const svgRasterSide = 256
 
 func Normalize(b []byte) ([]byte, Info, bool) {
 	if info, ok := Detect(b); ok {
-		return b, info, true
+		out, info := trim(b, info)
+		return out, info, true
 	}
 	if !isSVG(b) {
 		return nil, Info{}, false
@@ -22,7 +23,8 @@ func Normalize(b []byte) ([]byte, Info, bool) {
 	if !ok {
 		return nil, Info{}, false
 	}
-	return out, Info{MIME: "image/png", Width: w, Height: h, Vector: true}, true
+	out, info := trim(out, Info{MIME: "image/png", Width: w, Height: h, Vector: true})
+	return out, info, true
 }
 
 func isSVG(b []byte) bool {

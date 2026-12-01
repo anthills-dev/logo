@@ -12,7 +12,7 @@ import (
 	"anthillslogo/internal/core"
 )
 
-const cacheVersion = 1
+const cacheVersion = 2
 
 const schema = `
 CREATE TABLE IF NOT EXISTS logos (
