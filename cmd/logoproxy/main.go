@@ -33,7 +33,7 @@ func main() {
 		ErrorTTL:        envDuration("CACHE_ERROR_TTL", 10*time.Minute),
 		LookupTimeout:   envDuration("LOOKUP_TIMEOUT", 12*time.Second),
 		QueryCacheBytes: int64(envInt("QUERY_CACHE_MAX_MB", 16)) << 20,
-		QueryTTL:        envDuration("QUERY_CACHE_TTL", 24*time.Hour),
+		QueryTTL:        envDuration("QUERY_CACHE_TTL", 2*time.Hour),
 		QueryCandidates: envInt("QUERY_CANDIDATES", 3),
 	}
 

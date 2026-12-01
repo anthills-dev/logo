@@ -17,6 +17,7 @@ type Info struct {
 	MIME   string
 	Width  int
 	Height int
+	Vector bool
 }
 
 func decodeImage(r io.Reader) (image.Config, error) {

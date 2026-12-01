@@ -52,8 +52,7 @@ func (f *Finder) Lookup(ctx context.Context, domain string) *core.Result {
 
 	cands := extractIcons(page.Body, page.URL)
 	if len(cands) == 0 {
-		res.Error = "no icons in html"
-		return res
+		cands = []Candidate{{URL: page.URL.ResolveReference(&url.URL{Path: "/favicon.ico"}).String(), Rel: "favicon.ico"}}
 	}
 	if len(cands) > f.maxCandidates {
 		cands = cands[:f.maxCandidates]
@@ -122,10 +121,11 @@ func (f *Finder) Fetch(ctx context.Context, url string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, ok := imgmeta.Detect(resp.Body); !ok {
+	data, _, ok := imgmeta.Normalize(resp.Body)
+	if !ok {
 		return nil, errors.New("unsupported image format")
 	}
-	return resp.Body, nil
+	return data, nil
 }
 
 func (f *Finder) load(ctx context.Context, c *Candidate) {
@@ -134,13 +134,13 @@ func (f *Finder) load(ctx context.Context, c *Candidate) {
 		c.Error = err.Error()
 		return
 	}
-	info, ok := imgmeta.Detect(resp.Body)
+	data, info, ok := imgmeta.Normalize(resp.Body)
 	if !ok {
 		c.Error = "unsupported image format"
 		return
 	}
-	c.MIME, c.Width, c.Height, c.Bytes = info.MIME, info.Width, info.Height, len(resp.Body)
-	c.Data = resp.Body
+	c.MIME, c.Width, c.Height, c.Bytes = info.MIME, info.Width, info.Height, len(data)
+	c.Data = data
 	c.Score = score(info, c.Rel)
 }
 
@@ -152,6 +152,9 @@ func score(info imgmeta.Info, rel string) float64 {
 	}
 	if side < 16 {
 		s *= 0.5
+	}
+	if info.Vector {
+		s *= 0.6
 	}
 	return math.Round(s*100) / 100
 }
@@ -196,11 +199,11 @@ loop:
 func iconCandidate(t html.Token, base *url.URL) (Candidate, bool) {
 	rel := iconRel(attr(t, "rel"))
 	href := strings.TrimSpace(attr(t, "href"))
-	if rel == "" || href == "" || strings.Contains(strings.ToLower(attr(t, "type")), "svg") {
+	if rel == "" || href == "" {
 		return Candidate{}, false
 	}
 	u, err := base.Parse(href)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || strings.HasSuffix(strings.ToLower(u.Path), ".svg") {
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
 		return Candidate{}, false
 	}
 	u.Fragment = ""

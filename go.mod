@@ -7,6 +7,8 @@ require (
 	github.com/joho/godotenv v1.5.1
 	github.com/openai/openai-go/v3 v3.109.0
 	github.com/sergeymakinen/go-ico v1.0.0
+	github.com/srwiley/oksvg v0.0.0-20261130192221-7226c6c68bde
+	github.com/srwiley/rasterx v0.0.0-20261128054241-78f2104be592
 	golang.org/x/image v0.48.0
 	golang.org/x/net v0.63.0
 	golang.org/x/sync v0.25.0
