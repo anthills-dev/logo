@@ -103,13 +103,32 @@ func (r *Resolver) Resolve(ctx context.Context, query string) ([]core.Match, err
 	return out, nil
 }
 
-var systemPrompt = "You map a brand, company, store, product or service name to its official website domain. " +
-	"The query may be in Ukrainian, Russian or English and may contain typos or transliteration. " +
-	fmt.Sprintf("Return up to %d candidates, most likely first. ", maxLLMMatches) +
-	"List all plausible official domains of the brand: the main website, country-specific sites and alternative domains. " +
-	"Reply with JSON only, no prose: " +
-	`{"matches":[{"domain":"example.com","name":"Example","description":"one short sentence"}]}. ` +
-	`If you do not know the brand, reply {"matches":[]}.`
+const minConfidence = 0.6
+
+var systemPrompt = `You map a brand, company, store, product or service name to its official website domain.
+
+The query may be in any language and may contain typos, transliteration, abbreviations or extra words.
+Words like "Shop", "Store", "Delivery", "Restaurant", "Bar", "ATM" describe the category and are not part of the brand name.
+
+First classify the query:
+- "brand": a company, chain, store, bank, service, product or public institution that you know has its own website.
+- "person": a private person's name.
+- "generic": a description of a place or thing, not a specific business (e.g. "Turkish kebab", "WC", "Parking").
+- "unknown": anything else, including small local businesses you do not know.
+
+Only for "brand", list its official domains: the main website, country-specific sites and alternative domains, ` + fmt.Sprintf("up to %d, most likely first.", maxLLMMatches) + `
+Give each domain a confidence from 0 to 1 that it is the official site of exactly this brand.
+Never guess a domain from the words of the query. If you are not sure the brand exists and owns the domain, return no matches. A missing answer is much better than a wrong one.
+
+Reply with JSON only, no prose:
+{"kind":"brand","matches":[{"domain":"example.com","name":"Example","description":"one short sentence","confidence":0.9}]}
+
+Examples:
+"Lidl Shop" -> {"kind":"brand","matches":[{"domain":"lidl.cz","name":"Lidl","description":"Discount supermarket chain.","confidence":0.95},{"domain":"lidl.com","name":"Lidl","description":"Discount supermarket chain.","confidence":0.9}]}
+"ATM CSAS" -> {"kind":"brand","matches":[{"domain":"csas.cz","name":"Česká spořitelna","description":"Czech retail bank.","confidence":0.9}]}
+"John Smith" -> {"kind":"person","matches":[]}
+"Turecký kebab" -> {"kind":"generic","matches":[]}
+"Pekarna U Nadrazi" -> {"kind":"unknown","matches":[]}`
 
 func (r *Resolver) askLLM(ctx context.Context, query string) ([]core.Match, error) {
 	opts := []option.RequestOption{}
@@ -136,10 +155,12 @@ func (r *Resolver) askLLM(ctx context.Context, query string) ([]core.Match, erro
 	}
 
 	var parsed struct {
+		Kind    string `json:"kind"`
 		Matches []struct {
-			Domain      string `json:"domain"`
-			Name        string `json:"name"`
-			Description string `json:"description"`
+			Domain      string  `json:"domain"`
+			Name        string  `json:"name"`
+			Description string  `json:"description"`
+			Confidence  float64 `json:"confidence"`
 		} `json:"matches"`
 	}
 	content := resp.Choices[0].Message.Content
@@ -150,12 +171,15 @@ func (r *Resolver) askLLM(ctx context.Context, query string) ([]core.Match, erro
 	if err := json.Unmarshal([]byte(content[start:end+1]), &parsed); err != nil {
 		return nil, fmt.Errorf("llm: bad json: %w", err)
 	}
+	if parsed.Kind != "brand" {
+		return nil, nil
+	}
 
 	var cands []core.Match
 	seen := map[string]bool{}
 	for _, m := range parsed.Matches {
 		d, err := core.NormalizeDomain(m.Domain)
-		if err != nil || seen[d] {
+		if err != nil || seen[d] || m.Confidence < minConfidence {
 			continue
 		}
 		seen[d] = true
@@ -164,7 +188,7 @@ func (r *Resolver) askLLM(ctx context.Context, query string) ([]core.Match, erro
 			Name:        strings.TrimSpace(m.Name),
 			Description: strings.TrimSpace(m.Description),
 			Source:      "llm",
-			Score:       1 - 0.05*float64(len(cands)),
+			Score:       min(m.Confidence, 1),
 		})
 		if len(cands) == maxLLMMatches {
 			break
