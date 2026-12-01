@@ -117,6 +117,17 @@ func (f *Finder) fetchPage(ctx context.Context, domain string) (*netx.Response, 
 	return nil, errors.Join(errs...)
 }
 
+func (f *Finder) Fetch(ctx context.Context, url string) ([]byte, error) {
+	resp, err := f.client.Get(ctx, url, acceptImage)
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := imgmeta.Detect(resp.Body); !ok {
+		return nil, errors.New("unsupported image format")
+	}
+	return resp.Body, nil
+}
+
 func (f *Finder) load(ctx context.Context, c *Candidate) {
 	resp, err := f.client.Get(ctx, c.URL, acceptImage)
 	if err != nil {

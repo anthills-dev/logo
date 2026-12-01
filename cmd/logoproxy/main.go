@@ -19,6 +19,7 @@ import (
 	"anthillslogo/internal/core/netx"
 	"anthillslogo/internal/core/resolve"
 	"anthillslogo/internal/core/site"
+	"anthillslogo/internal/core/store"
 	"anthillslogo/internal/web"
 )
 
@@ -26,9 +27,9 @@ func main() {
 	addr := envString("ADDR", ":8080")
 	fetchTimeout := envDuration("FETCH_TIMEOUT", 5*time.Second)
 	cfg := core.Config{
-		CacheBytes:      int64(envInt("CACHE_MAX_MB", 256)) << 20,
-		TTL:             envDuration("CACHE_TTL", 7*24*time.Hour),
-		NegativeTTL:     envDuration("CACHE_NEGATIVE_TTL", 24*time.Hour),
+		ImageCacheBytes: int64(envInt("IMAGE_CACHE_MAX_MB", 256)) << 20,
+		TTL:             envDuration("CACHE_TTL", 30*24*time.Hour),
+		NegativeTTL:     envDuration("CACHE_NEGATIVE_TTL", 15*24*time.Hour),
 		ErrorTTL:        envDuration("CACHE_ERROR_TTL", 10*time.Minute),
 		LookupTimeout:   envDuration("LOOKUP_TIMEOUT", 12*time.Second),
 		QueryCacheBytes: int64(envInt("QUERY_CACHE_MAX_MB", 16)) << 20,
@@ -51,7 +52,13 @@ func main() {
 		MaxResults: envInt("QUERY_MAX_RESULTS", 10),
 	})
 	finder := site.NewFinder(netx.New(fetchTimeout), envInt("MAX_CANDIDATES", 8), envInt("FETCH_PARALLELISM", 4))
-	svc := core.NewService(cfg, finder, resolver)
+	db, err := store.Open(envString("DB_PATH", "logoproxy.db"), envInt("CACHE_MAX_ENTRIES", 10000))
+	if err != nil {
+		slog.Error("open store", "err", err)
+		os.Exit(1)
+	}
+	defer db.Close()
+	svc := core.NewService(cfg, finder, resolver, db)
 
 	mux := http.NewServeMux()
 	api.Register(mux, svc)
@@ -69,7 +76,7 @@ func main() {
 	defer stop()
 
 	go func() {
-		slog.Info("listening", "addr", addr, "cacheMB", cfg.CacheBytes>>20, "ttl", cfg.TTL)
+		slog.Info("listening", "addr", addr, "imageCacheMB", cfg.ImageCacheBytes>>20, "ttl", cfg.TTL)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			slog.Error("server failed", "err", err)
 			os.Exit(1)

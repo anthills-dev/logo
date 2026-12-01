@@ -15,6 +15,7 @@ import (
 type Service interface {
 	Lookup(ctx context.Context, domain string) (*core.Result, bool, error)
 	LookupQuery(ctx context.Context, query string) (*core.QueryResult, error)
+	Image(ctx context.Context, res *core.Result) (*core.Result, []byte, error)
 	CacheStats() (items int, used, max int64)
 }
 
@@ -86,19 +87,24 @@ func (h *handler) logo(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, herr.msg, herr.status)
 		return
 	}
-	res := qr.Result
-	if res.Best == nil {
-		http.Error(w, "logo not found", http.StatusNotFound)
+	res, data, err := h.svc.Image(r.Context(), qr.Result)
+	if errors.Is(err, core.ErrNoLogo) {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		herr := lookupError(err)
+		http.Error(w, herr.msg, herr.status)
 		return
 	}
 	hdr := w.Header()
 	hdr.Set("Content-Type", res.Best.MIME)
-	hdr.Set("Content-Length", strconv.Itoa(len(res.Best.Data)))
+	hdr.Set("Content-Length", strconv.Itoa(len(data)))
 	hdr.Set("Cache-Control", "public, max-age=86400")
 	hdr.Set("X-Content-Type-Options", "nosniff")
 	hdr.Set("X-Logo-Cache", cacheHeader(qr.Cached))
 	hdr.Set("X-Logo-Domain", res.Domain)
-	w.Write(res.Best.Data)
+	w.Write(data)
 }
 
 func (h *handler) apiLogo(w http.ResponseWriter, r *http.Request) {
@@ -130,7 +136,7 @@ func (h *handler) apiLogo(w http.ResponseWriter, r *http.Request) {
 			MIME:   b.MIME,
 			Width:  b.Width,
 			Height: b.Height,
-			Bytes:  len(b.Data),
+			Bytes:  b.Bytes,
 		}
 	}
 	w.Header().Set("X-Logo-Cache", cacheHeader(qr.Cached))

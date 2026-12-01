@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net"
 	"net/url"
 	"strings"
@@ -19,18 +20,28 @@ import (
 var (
 	ErrBadDomain  = errors.New("invalid domain")
 	ErrEmptyQuery = errors.New("empty query")
+	ErrNoLogo     = errors.New("logo not found")
 )
+
+const transientCacheBytes = 4 << 20
 
 type Finder interface {
 	Lookup(ctx context.Context, domain string) *Result
+	Fetch(ctx context.Context, url string) ([]byte, error)
 }
 
 type Resolver interface {
 	Resolve(ctx context.Context, query string) ([]Match, error)
 }
 
+type Store interface {
+	Get(ctx context.Context, domain string) (*Result, bool, error)
+	Put(ctx context.Context, r *Result, ttl time.Duration) error
+	Delete(ctx context.Context, domain string) error
+}
+
 type Config struct {
-	CacheBytes      int64
+	ImageCacheBytes int64
 	TTL             time.Duration
 	NegativeTTL     time.Duration
 	ErrorTTL        time.Duration
@@ -41,21 +52,25 @@ type Config struct {
 }
 
 type Service struct {
-	cfg      Config
-	finder   Finder
-	resolver Resolver
-	cache    *cache.LRU[*Result]
-	queries  *cache.LRU[[]Match]
-	flight   singleflight.Group
+	cfg       Config
+	finder    Finder
+	resolver  Resolver
+	store     Store
+	transient *cache.LRU[*Result]
+	images    *cache.LRU[[]byte]
+	queries   *cache.LRU[[]Match]
+	flight    singleflight.Group
 }
 
-func NewService(cfg Config, finder Finder, resolver Resolver) *Service {
+func NewService(cfg Config, finder Finder, resolver Resolver, store Store) *Service {
 	return &Service{
-		cfg:      cfg,
-		finder:   finder,
-		resolver: resolver,
-		cache:    cache.New[*Result](cfg.CacheBytes),
-		queries:  cache.New[[]Match](cfg.QueryCacheBytes),
+		cfg:       cfg,
+		finder:    finder,
+		resolver:  resolver,
+		store:     store,
+		transient: cache.New[*Result](transientCacheBytes),
+		images:    cache.New[[]byte](cfg.ImageCacheBytes),
+		queries:   cache.New[[]Match](cfg.QueryCacheBytes),
 	}
 }
 
@@ -64,21 +79,95 @@ func (s *Service) Lookup(ctx context.Context, rawDomain string) (res *Result, ca
 	if err != nil {
 		return nil, false, err
 	}
-	if r, ok := s.cache.Get(domain); ok {
+	if r, ok := s.transient.Get(domain); ok {
 		return r, true, nil
 	}
+	r, ok, err := s.store.Get(ctx, domain)
+	if err != nil {
+		slog.Warn("store get", "domain", domain, "err", err)
+	}
+	if ok {
+		return r, true, nil
+	}
+	r, err = s.refresh(ctx, domain)
+	return r, false, err
+}
+
+func (s *Service) refresh(ctx context.Context, domain string) (*Result, error) {
 	ch := s.flight.DoChan("d:"+domain, func() (any, error) {
 		lctx, cancel := context.WithTimeout(context.Background(), s.cfg.LookupTimeout)
 		defer cancel()
 		r := s.finder.Lookup(lctx, domain)
-		s.cache.Set(domain, r, resultSize(r), s.ttl(r))
+		if r.Transient {
+			s.transient.Set(domain, r, resultSize(r), s.cfg.ErrorTTL)
+			return r, nil
+		}
+		ttl := s.cfg.NegativeTTL
+		if r.Best != nil {
+			ttl = s.cfg.TTL
+			s.images.Set(r.Best.URL, r.Best.Data, int64(len(r.Best.Data)), s.cfg.TTL)
+		}
+		if err := s.store.Put(lctx, r, ttl); err != nil {
+			slog.Warn("store put", "domain", domain, "err", err)
+		}
 		return r, nil
 	})
 	select {
 	case out := <-ch:
-		return out.Val.(*Result), false, out.Err
+		return out.Val.(*Result), out.Err
 	case <-ctx.Done():
-		return nil, false, ctx.Err()
+		return nil, ctx.Err()
+	}
+}
+
+func (s *Service) Image(ctx context.Context, res *Result) (*Result, []byte, error) {
+	if res.Best == nil {
+		return res, nil, ErrNoLogo
+	}
+	if data, ok := s.images.Get(res.Best.URL); ok {
+		return res, data, nil
+	}
+	data, err := s.fetchImage(ctx, res.Best.URL)
+	if err == nil {
+		return res, data, nil
+	}
+	if ctx.Err() != nil {
+		return nil, nil, ctx.Err()
+	}
+
+	slog.Info("cached logo unavailable, refreshing", "domain", res.Domain, "url", res.Best.URL, "err", err)
+	if err := s.store.Delete(ctx, res.Domain); err != nil {
+		slog.Warn("store delete", "domain", res.Domain, "err", err)
+	}
+	fresh, err := s.refresh(ctx, res.Domain)
+	if err != nil {
+		return nil, nil, err
+	}
+	if fresh.Best == nil {
+		return fresh, nil, ErrNoLogo
+	}
+	return fresh, fresh.Best.Data, nil
+}
+
+func (s *Service) fetchImage(ctx context.Context, url string) ([]byte, error) {
+	ch := s.flight.DoChan("i:"+url, func() (any, error) {
+		lctx, cancel := context.WithTimeout(context.Background(), s.cfg.LookupTimeout)
+		defer cancel()
+		data, err := s.finder.Fetch(lctx, url)
+		if err != nil {
+			return nil, err
+		}
+		s.images.Set(url, data, int64(len(data)), s.cfg.TTL)
+		return data, nil
+	})
+	select {
+	case out := <-ch:
+		if out.Err != nil {
+			return nil, out.Err
+		}
+		return out.Val.([]byte), nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
 }
 
@@ -153,26 +242,11 @@ func (s *Service) LookupQuery(ctx context.Context, rawQuery string) (*QueryResul
 }
 
 func (s *Service) CacheStats() (items int, used, max int64) {
-	return s.cache.Stats()
-}
-
-func (s *Service) ttl(r *Result) time.Duration {
-	switch {
-	case r.Best != nil:
-		return s.cfg.TTL
-	case r.Transient:
-		return s.cfg.ErrorTTL
-	default:
-		return s.cfg.NegativeTTL
-	}
+	return s.images.Stats()
 }
 
 func resultSize(r *Result) int64 {
-	size := int64(1024 + 512*len(r.Candidates))
-	if r.Best != nil {
-		size += int64(len(r.Best.Data))
-	}
-	return size
+	return int64(1024 + 512*len(r.Candidates))
 }
 
 func matchesSize(m []Match) int64 {
