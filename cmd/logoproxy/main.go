@@ -8,12 +8,16 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
+
+	_ "github.com/joho/godotenv/autoload"
 
 	"anthillslogo/internal/api"
 	"anthillslogo/internal/core"
 	"anthillslogo/internal/core/netx"
+	"anthillslogo/internal/core/resolve"
 	"anthillslogo/internal/core/site"
 	"anthillslogo/internal/web"
 )
@@ -22,15 +26,32 @@ func main() {
 	addr := envString("ADDR", ":8080")
 	fetchTimeout := envDuration("FETCH_TIMEOUT", 5*time.Second)
 	cfg := core.Config{
-		CacheBytes:    int64(envInt("CACHE_MAX_MB", 256)) << 20,
-		TTL:           envDuration("CACHE_TTL", 7*24*time.Hour),
-		NegativeTTL:   envDuration("CACHE_NEGATIVE_TTL", 24*time.Hour),
-		ErrorTTL:      envDuration("CACHE_ERROR_TTL", 10*time.Minute),
-		LookupTimeout: envDuration("LOOKUP_TIMEOUT", 12*time.Second),
+		CacheBytes:      int64(envInt("CACHE_MAX_MB", 256)) << 20,
+		TTL:             envDuration("CACHE_TTL", 7*24*time.Hour),
+		NegativeTTL:     envDuration("CACHE_NEGATIVE_TTL", 24*time.Hour),
+		ErrorTTL:        envDuration("CACHE_ERROR_TTL", 10*time.Minute),
+		LookupTimeout:   envDuration("LOOKUP_TIMEOUT", 12*time.Second),
+		QueryCacheBytes: int64(envInt("QUERY_CACHE_MAX_MB", 16)) << 20,
+		QueryTTL:        envDuration("QUERY_CACHE_TTL", 24*time.Hour),
+		QueryCandidates: envInt("QUERY_CANDIDATES", 3),
 	}
 
+	llmKey, llmModels := os.Getenv("LLM_API_KEY"), envList("LLM_MODELS")
+	if llmKey == "" || len(llmModels) == 0 {
+		slog.Error("LLM_API_KEY and LLM_MODELS are required")
+		os.Exit(1)
+	}
+	resolver := resolve.New(resolve.Config{
+		TLDs:       envListDefault("QUERY_TLDS", []string{"com", "ua", "com.ua"}),
+		BaseURL:    envString("LLM_BASE_URL", "https://openrouter.ai/api/v1"),
+		APIKey:     llmKey,
+		Models:     llmModels,
+		Timeout:    envDuration("LLM_TIMEOUT", 10*time.Second),
+		DNSTimeout: envDuration("DNS_TIMEOUT", 5*time.Second),
+		MaxResults: envInt("QUERY_MAX_RESULTS", 10),
+	})
 	finder := site.NewFinder(netx.New(fetchTimeout), envInt("MAX_CANDIDATES", 8), envInt("FETCH_PARALLELISM", 4))
-	svc := core.NewService(cfg, finder)
+	svc := core.NewService(cfg, finder, resolver)
 
 	mux := http.NewServeMux()
 	api.Register(mux, svc)
@@ -82,6 +103,23 @@ func logRequests(next http.Handler) http.Handler {
 
 func envString(key, def string) string {
 	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
+}
+
+func envList(key string) []string {
+	var out []string
+	for _, s := range strings.Split(os.Getenv(key), ",") {
+		if s = strings.TrimSpace(s); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func envListDefault(key string, def []string) []string {
+	if v := envList(key); len(v) > 0 {
 		return v
 	}
 	return def

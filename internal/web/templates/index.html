@@ -132,6 +132,9 @@ main { padding-block: 40px 88px; }
 .list .s.err { color: var(--bad); white-space: pre-line; }
 .list .u { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-faint); }
 .list .u a:hover { color: var(--fg-muted); }
+.list li.match { padding: 0; }
+.match-link { display: flex; align-items: center; gap: 16px; width: 100%; padding: 14px 24px; }
+.list li.match.current { background: var(--bg-sunk); }
 .score { min-width: 56px; text-align: right; color: var(--fg-faint); font-size: .75rem; letter-spacing: .06em; text-transform: uppercase; }
 .score b { display: block; color: var(--fg); font-size: 1.25rem; font-weight: 500; letter-spacing: -0.03em; text-transform: none; }
 
@@ -150,7 +153,7 @@ main { padding-block: 40px 88px; }
   .badges, .actions { justify-content: center; }
   .eyebrow { padding-inline: 20px; }
   .kv-row { grid-template-columns: 1fr; gap: 2px; padding-inline: 20px; }
-  .list li { padding-inline: 20px; }
+  .list li, .match-link { padding-inline: 20px; }
 }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
@@ -163,7 +166,7 @@ main { padding-block: 40px 88px; }
     <a class="logo" href="/"><span class="logo-mark">{{template "i-image"}}</span><span class="logo-name">Anthills Logo</span></a>
     <form class="search" method="get" action="/" role="search">
       {{template "i-search"}}
-      <input type="text" name="q" value="{{.Input}}" placeholder="Domain or URL" aria-label="Domain or URL" autocomplete="off" spellcheck="false" {{if not .Input}}autofocus{{end}}>
+      <input type="text" name="q" value="{{.Input}}" placeholder="Domain, URL or brand name" aria-label="Domain, URL or brand name" autocomplete="off" spellcheck="false" {{if not .Input}}autofocus{{end}}>
       {{if .Input}}<a class="clear" href="/" aria-label="Clear">{{template "i-x"}}</a>{{end}}
     </form>
   </div>
@@ -172,6 +175,27 @@ main { padding-block: 40px 88px; }
 <main class="container">
   {{if .Error}}<div class="alert error">{{template "i-alert"}}<div>{{.Error}}</div></div>{{end}}
   {{if .Notice}}<div class="alert">{{template "i-info"}}<div>{{.Notice}}</div></div>{{end}}
+
+  {{if .Matches}}
+  <section class="card">
+    <div class="eyebrow">Matches for “{{.Query}}” <span class="count">{{len .Matches}}</span></div>
+    <ul class="list">
+      {{range .Matches}}
+      <li class="match{{if and $.Result (eq .Domain $.Result.Domain)}} current{{end}}">
+        <a class="match-link" href="/?q={{.Domain}}">
+          <div class="text">
+            <div class="h">{{or .Name .Domain}}{{if and $.Result (eq .Domain $.Result.Domain)}}<span class="badge sm"><span class="dot"></span>Shown</span>{{end}}</div>
+            <div class="u mono">{{.Domain}}</div>
+            {{if .Description}}<div class="s">{{.Description}}</div>{{end}}
+          </div>
+          <span class="badge sm">{{.Source}}</span>
+          <div class="score num"><b>{{printf "%.2f" .Score}}</b>score</div>
+        </a>
+      </li>
+      {{end}}
+    </ul>
+  </section>
+  {{end}}
 
   {{with .Result}}
   <section class="card">
@@ -231,7 +255,7 @@ main { padding-block: 40px 88px; }
   <div class="empty">
     <div class="empty-ic">{{template "i-search"}}</div>
     <h1>Look up a logo</h1>
-    <p>Enter a domain or URL to see which icon is picked from the site's HTML.</p>
+    <p>Enter a domain, URL or brand name to see which icon is picked from the site's HTML.</p>
   </div>
   {{end}}
   {{end}}

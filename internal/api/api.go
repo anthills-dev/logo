@@ -14,6 +14,7 @@ import (
 
 type Service interface {
 	Lookup(ctx context.Context, domain string) (*core.Result, bool, error)
+	LookupQuery(ctx context.Context, query string) (*core.QueryResult, error)
 	CacheStats() (items int, used, max int64)
 }
 
@@ -39,6 +40,8 @@ type logoInfo struct {
 }
 
 type logoResponse struct {
+	Query      string           `json:"query,omitempty"`
+	Matches    []core.Match     `json:"matches,omitempty"`
 	Domain     string           `json:"domain"`
 	Found      bool             `json:"found"`
 	Cached     bool             `json:"cached"`
@@ -49,18 +52,41 @@ type logoResponse struct {
 	FetchedAt  time.Time        `json:"fetchedAt"`
 }
 
+type httpError struct {
+	status int
+	msg    string
+}
+
+func (h *handler) resolve(r *http.Request) (*core.QueryResult, *httpError) {
+	q := r.URL.Query()
+	switch {
+	case q.Get("domain") != "":
+		res, cached, err := h.svc.Lookup(r.Context(), q.Get("domain"))
+		if err != nil {
+			return nil, lookupError(err)
+		}
+		return &core.QueryResult{Result: res, Cached: cached}, nil
+	case q.Get("query") != "":
+		qr, err := h.svc.LookupQuery(r.Context(), q.Get("query"))
+		if err != nil {
+			return nil, lookupError(err)
+		}
+		if qr.Result == nil {
+			return nil, &httpError{http.StatusNotFound, "no matches for query"}
+		}
+		return qr, nil
+	default:
+		return nil, &httpError{http.StatusBadRequest, "domain or query parameter is required"}
+	}
+}
+
 func (h *handler) logo(w http.ResponseWriter, r *http.Request) {
-	domain, status, msg := target(r)
-	if status != 0 {
-		http.Error(w, msg, status)
+	qr, herr := h.resolve(r)
+	if herr != nil {
+		http.Error(w, herr.msg, herr.status)
 		return
 	}
-	res, cached, err := h.svc.Lookup(r.Context(), domain)
-	if err != nil {
-		status, msg := lookupError(err)
-		http.Error(w, msg, status)
-		return
-	}
+	res := qr.Result
 	if res.Best == nil {
 		http.Error(w, "logo not found", http.StatusNotFound)
 		return
@@ -70,26 +96,24 @@ func (h *handler) logo(w http.ResponseWriter, r *http.Request) {
 	hdr.Set("Content-Length", strconv.Itoa(len(res.Best.Data)))
 	hdr.Set("Cache-Control", "public, max-age=86400")
 	hdr.Set("X-Content-Type-Options", "nosniff")
-	hdr.Set("X-Logo-Cache", cacheHeader(cached))
+	hdr.Set("X-Logo-Cache", cacheHeader(qr.Cached))
+	hdr.Set("X-Logo-Domain", res.Domain)
 	w.Write(res.Best.Data)
 }
 
 func (h *handler) apiLogo(w http.ResponseWriter, r *http.Request) {
-	domain, status, msg := target(r)
-	if status != 0 {
-		writeJSON(w, status, map[string]string{"error": msg})
+	qr, herr := h.resolve(r)
+	if herr != nil {
+		writeJSON(w, herr.status, map[string]string{"error": herr.msg})
 		return
 	}
-	res, cached, err := h.svc.Lookup(r.Context(), domain)
-	if err != nil {
-		status, msg := lookupError(err)
-		writeJSON(w, status, map[string]string{"error": msg})
-		return
-	}
+	res := qr.Result
 	out := logoResponse{
+		Query:      qr.Query,
+		Matches:    qr.Matches,
 		Domain:     res.Domain,
 		Found:      res.Best != nil,
-		Cached:     cached,
+		Cached:     qr.Cached,
 		Page:       res.Page,
 		Error:      res.Error,
 		Candidates: res.Candidates,
@@ -109,7 +133,7 @@ func (h *handler) apiLogo(w http.ResponseWriter, r *http.Request) {
 			Bytes:  len(b.Data),
 		}
 	}
-	w.Header().Set("X-Logo-Cache", cacheHeader(cached))
+	w.Header().Set("X-Logo-Cache", cacheHeader(qr.Cached))
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -118,23 +142,15 @@ func (h *handler) health(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "cache": map[string]int64{"items": int64(items), "bytes": used, "maxBytes": max}})
 }
 
-func target(r *http.Request) (domain string, status int, msg string) {
-	q := r.URL.Query()
+func lookupError(err error) *httpError {
 	switch {
-	case q.Get("domain") != "":
-		return q.Get("domain"), 0, ""
-	case q.Get("query") != "":
-		return "", http.StatusNotImplemented, "search by query is not implemented yet"
+	case errors.Is(err, core.ErrBadDomain), errors.Is(err, core.ErrEmptyQuery):
+		return &httpError{http.StatusBadRequest, err.Error()}
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		return &httpError{http.StatusGatewayTimeout, err.Error()}
 	default:
-		return "", http.StatusBadRequest, "domain or query parameter is required"
+		return &httpError{http.StatusBadGateway, err.Error()}
 	}
-}
-
-func lookupError(err error) (int, string) {
-	if errors.Is(err, core.ErrBadDomain) {
-		return http.StatusBadRequest, err.Error()
-	}
-	return http.StatusGatewayTimeout, err.Error()
 }
 
 func cacheHeader(cached bool) string {

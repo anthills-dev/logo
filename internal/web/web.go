@@ -42,6 +42,7 @@ var pageTmpl = template.Must(template.New("index.html").Funcs(template.FuncMap{
 
 type Service interface {
 	Lookup(ctx context.Context, domain string) (*core.Result, bool, error)
+	LookupQuery(ctx context.Context, query string) (*core.QueryResult, error)
 }
 
 type handler struct {
@@ -55,6 +56,8 @@ func Register(mux *http.ServeMux, svc Service) {
 
 type pageData struct {
 	Input   string
+	Query   string
+	Matches []core.Match
 	Result  *core.Result
 	Cached  bool
 	Elapsed time.Duration
@@ -64,28 +67,33 @@ type pageData struct {
 
 func (h *handler) index(w http.ResponseWriter, r *http.Request) {
 	data := pageData{Input: strings.TrimSpace(r.URL.Query().Get("q"))}
+	start := time.Now()
 
-	if data.Input != "" {
-		if _, err := core.NormalizeDomain(data.Input); err != nil {
-			if strings.Contains(data.Input, ".") {
-				data.Error = "Invalid domain: " + data.Input
-			} else {
-				data.Notice = "Search by name is not supported yet. Enter a domain, e.g. netflix.com."
-			}
-		} else {
-			start := time.Now()
-			res, cached, err := h.svc.Lookup(r.Context(), data.Input)
-			switch {
-			case errors.Is(err, core.ErrBadDomain):
-				data.Error = "Invalid domain: " + data.Input
-			case err != nil:
-				data.Error = "Lookup failed: " + err.Error()
-			default:
-				data.Result, data.Cached = res, cached
-				data.Elapsed = time.Since(start)
-			}
+	switch {
+	case data.Input == "":
+	case strings.Contains(data.Input, "."):
+		res, cached, err := h.svc.Lookup(r.Context(), data.Input)
+		switch {
+		case errors.Is(err, core.ErrBadDomain):
+			data.Error = "Invalid domain: " + data.Input
+		case err != nil:
+			data.Error = "Lookup failed: " + err.Error()
+		default:
+			data.Result, data.Cached = res, cached
+		}
+	default:
+		qr, err := h.svc.LookupQuery(r.Context(), data.Input)
+		switch {
+		case err != nil:
+			data.Error = "Search failed: " + err.Error()
+		case len(qr.Matches) == 0:
+			data.Notice = "No matches for “" + data.Input + "”. Try the site's domain instead."
+		default:
+			data.Query, data.Matches = qr.Query, qr.Matches
+			data.Result, data.Cached = qr.Result, qr.Cached
 		}
 	}
+	data.Elapsed = time.Since(start)
 
 	var buf bytes.Buffer
 	if err := pageTmpl.Execute(&buf, data); err != nil {

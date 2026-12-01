@@ -15,6 +15,21 @@ type Candidate struct {
 	Data   []byte  `json:"-"`
 }
 
+type Match struct {
+	Domain      string  `json:"domain"`
+	Name        string  `json:"name,omitempty"`
+	Description string  `json:"description,omitempty"`
+	Source      string  `json:"source"`
+	Score       float64 `json:"score"`
+}
+
+type QueryResult struct {
+	Query   string
+	Matches []Match
+	Result  *Result
+	Cached  bool
+}
+
 type Result struct {
 	Domain     string
 	Page       string
