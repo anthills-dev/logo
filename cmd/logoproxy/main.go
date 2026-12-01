@@ -1,30 +1,35 @@
 package main
 
 import (
-	"context"
-	"errors"
 	"log/slog"
 	"net/http"
 	"os"
-	"os/signal"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	_ "github.com/joho/godotenv/autoload"
+	"github.com/pocketbase/pocketbase"
+	"github.com/pocketbase/pocketbase/apis"
+	pbcore "github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/router"
 
 	"anthillslogo/internal/api"
+	"anthillslogo/internal/auth"
 	"anthillslogo/internal/core"
 	"anthillslogo/internal/core/netx"
 	"anthillslogo/internal/core/resolve"
 	"anthillslogo/internal/core/site"
 	"anthillslogo/internal/core/store"
+	"anthillslogo/internal/keys"
 	"anthillslogo/internal/web"
 )
 
 func main() {
-	addr := envString("ADDR", ":8080")
+	if len(os.Args) == 1 {
+		os.Args = append(os.Args, "serve", "--http="+envString("ADDR", "0.0.0.0:8080"))
+	}
+
 	fetchTimeout := envDuration("FETCH_TIMEOUT", 5*time.Second)
 	cfg := core.Config{
 		ImageCacheBytes: int64(envInt("IMAGE_CACHE_MAX_MB", 256)) << 20,
@@ -60,33 +65,29 @@ func main() {
 	defer db.Close()
 	svc := core.NewService(cfg, finder, resolver, db)
 
-	mux := http.NewServeMux()
-	api.Register(mux, svc)
-	web.Register(mux, svc)
+	app := pocketbase.New()
+	authn := auth.New(keys.NewStore(app), envBool("AUTH_REQUIRED", true))
 
-	srv := &http.Server{
-		Addr:              addr,
-		Handler:           logRequests(mux),
-		ReadHeaderTimeout: 5 * time.Second,
-		WriteTimeout:      cfg.LookupTimeout + 10*time.Second,
-		IdleTimeout:       60 * time.Second,
+	app.OnServe().BindFunc(func(se *pbcore.ServeEvent) error {
+		mux := routes{se.Router}
+		api.Register(mux, svc, authn)
+		web.Register(mux, svc, authn)
+		return se.Next()
+	})
+
+	if err := app.Start(); err != nil {
+		slog.Error("app failed", "err", err)
+		os.Exit(1)
 	}
+}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+type routes struct {
+	r *router.Router[*pbcore.RequestEvent]
+}
 
-	go func() {
-		slog.Info("listening", "addr", addr, "imageCacheMB", cfg.ImageCacheBytes>>20, "ttl", cfg.TTL)
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			slog.Error("server failed", "err", err)
-			os.Exit(1)
-		}
-	}()
-
-	<-ctx.Done()
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	srv.Shutdown(shutdownCtx)
+func (m routes) HandleFunc(pattern string, h func(http.ResponseWriter, *http.Request)) {
+	method, path, _ := strings.Cut(pattern, " ")
+	m.r.Route(method, path, apis.WrapStdHandler(logRequests(http.HandlerFunc(h))))
 }
 
 type statusRecorder struct {
@@ -110,6 +111,13 @@ func logRequests(next http.Handler) http.Handler {
 
 func envString(key, def string) string {
 	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
+}
+
+func envBool(key string, def bool) bool {
+	if v, err := strconv.ParseBool(os.Getenv(key)); err == nil {
 		return v
 	}
 	return def

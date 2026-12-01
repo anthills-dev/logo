@@ -5,6 +5,7 @@
 {{define "i-info"}}<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>{{end}}
 {{define "i-clock"}}<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>{{end}}
 {{define "i-external"}}<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>{{end}}
+{{define "i-key"}}<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>{{end}}
 {{define "i-braces"}}<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5a2 2 0 0 0 2 2h1"/><path d="M16 21h1a2 2 0 0 0 2-2v-5a2 2 0 0 1 2-2 2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1"/></svg>{{end}}
 <!doctype html>
 <html lang="en">
@@ -104,7 +105,7 @@ main { padding-block: 40px 88px; }
 .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--fg); }
 .dot.bad { background: var(--bad); }
 .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 24px; }
-.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 38px; padding-inline: 18px; border-radius: 999px; font-size: .875rem; font-weight: 500; letter-spacing: -0.01em; white-space: nowrap; transition: opacity .2s, background-color .2s, border-color .2s, transform .1s; }
+.btn { border: 0; background: none; color: inherit; font-family: inherit; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 38px; padding-inline: 18px; border-radius: 999px; font-size: .875rem; font-weight: 500; letter-spacing: -0.01em; white-space: nowrap; transition: opacity .2s, background-color .2s, border-color .2s, transform .1s; }
 .btn:active { transform: scale(.97); }
 .btn .ic { width: 15px; height: 15px; }
 .btn-primary { background: var(--btn-bg); color: var(--btn-fg); }
@@ -144,6 +145,13 @@ main { padding-block: 40px 88px; }
 .empty h1 { margin: 0 0 8px; font-size: 1.5rem; line-height: 1.08; font-weight: 500; letter-spacing: -0.03em; }
 .empty p { margin: 0 auto; max-width: 46ch; color: var(--fg-muted); }
 
+.logout { margin-left: auto; }
+.login { display: flex; gap: 10px; max-width: 440px; margin: 24px auto 0; }
+.login input { flex: 1; min-width: 0; height: 38px; padding: 0 16px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg-elev); color: var(--fg); font: inherit; font-size: .9375rem; transition: border-color .2s, background-color .2s; }
+.login input::placeholder { color: var(--fg-faint); }
+.login input:hover { border-color: var(--border-strong); }
+.login input:focus { outline: 0; border-color: var(--fg-faint); background: var(--bg); }
+
 @media (max-width: 720px) {
   .container { padding-inline: 20px; }
   .topbar .container { gap: 14px; }
@@ -164,17 +172,32 @@ main { padding-block: 40px 88px; }
 <header class="topbar">
   <div class="container">
     <a class="logo" href="/"><span class="logo-mark">{{template "i-image"}}</span><span class="logo-name">Anthills Logo</span></a>
+    {{if not .Login}}
     <form class="search" method="get" action="/" role="search">
       {{template "i-search"}}
       <input type="text" name="q" value="{{.Input}}" placeholder="Domain, URL or brand name" aria-label="Domain, URL or brand name" autocomplete="off" spellcheck="false" {{if not .Input}}autofocus{{end}}>
       {{if .Input}}<a class="clear" href="/" aria-label="Clear">{{template "i-x"}}</a>{{end}}
     </form>
+    {{end}}
+    {{if .Logout}}<form class="logout" method="post" action="/logout"><button class="btn btn-ghost" type="submit">Log out</button></form>{{end}}
   </div>
 </header>
 
 <main class="container">
   {{if .Error}}<div class="alert error">{{template "i-alert"}}<div>{{.Error}}</div></div>{{end}}
   {{if .Notice}}<div class="alert">{{template "i-info"}}<div>{{.Notice}}</div></div>{{end}}
+
+  {{if .Login}}
+  <div class="empty">
+    <div class="empty-ic">{{template "i-key"}}</div>
+    <h1>Enter API key</h1>
+    <p>Keys are managed in the PocketBase dashboard.</p>
+    <form class="login" method="post" action="/login">
+      <input type="password" name="key" placeholder="alk_…" aria-label="API key" autocomplete="off" spellcheck="false" required autofocus>
+      <button class="btn btn-primary" type="submit">Continue</button>
+    </form>
+  </div>
+  {{else}}
 
   {{if .Matches}}
   <section class="card">
@@ -257,6 +280,7 @@ main { padding-block: 40px 88px; }
     <h1>Look up a logo</h1>
     <p>Enter a domain, URL or brand name to see which icon is picked from the site's HTML.</p>
   </div>
+  {{end}}
   {{end}}
   {{end}}
 </main>

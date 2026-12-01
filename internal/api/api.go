@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"anthillslogo/internal/auth"
 	"anthillslogo/internal/core"
 )
 
@@ -19,12 +20,17 @@ type Service interface {
 	CacheStats() (items int, used, max int64)
 }
 
-type handler struct {
-	svc Service
+type Mux interface {
+	HandleFunc(pattern string, handler func(http.ResponseWriter, *http.Request))
 }
 
-func Register(mux *http.ServeMux, svc Service) {
-	h := &handler{svc: svc}
+type handler struct {
+	svc  Service
+	auth *auth.Auth
+}
+
+func Register(mux Mux, svc Service, a *auth.Auth) {
+	h := &handler{svc: svc, auth: a}
 	mux.HandleFunc("GET /logo", h.logo)
 	mux.HandleFunc("GET /api/logo", h.apiLogo)
 	mux.HandleFunc("GET /healthz", h.health)
@@ -59,6 +65,9 @@ type httpError struct {
 }
 
 func (h *handler) resolve(r *http.Request) (*core.QueryResult, *httpError) {
+	if !h.auth.Authorized(r) {
+		return nil, &httpError{http.StatusUnauthorized, "invalid or missing API key"}
+	}
 	q := r.URL.Query()
 	switch {
 	case q.Get("domain") != "":

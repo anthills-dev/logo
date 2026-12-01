@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"anthillslogo/internal/auth"
 	"anthillslogo/internal/core"
 )
 
@@ -45,16 +46,25 @@ type Service interface {
 	LookupQuery(ctx context.Context, query string) (*core.QueryResult, error)
 }
 
-type handler struct {
-	svc Service
+type Mux interface {
+	HandleFunc(pattern string, handler func(http.ResponseWriter, *http.Request))
 }
 
-func Register(mux *http.ServeMux, svc Service) {
-	h := &handler{svc: svc}
+type handler struct {
+	svc  Service
+	auth *auth.Auth
+}
+
+func Register(mux Mux, svc Service, a *auth.Auth) {
+	h := &handler{svc: svc, auth: a}
 	mux.HandleFunc("GET /{$}", h.index)
+	mux.HandleFunc("POST /login", h.login)
+	mux.HandleFunc("POST /logout", h.logout)
 }
 
 type pageData struct {
+	Login   bool
+	Logout  bool
 	Input   string
 	Query   string
 	Matches []core.Match
@@ -65,8 +75,27 @@ type pageData struct {
 	Notice  string
 }
 
+func (h *handler) login(w http.ResponseWriter, r *http.Request) {
+	key := strings.TrimSpace(r.PostFormValue("key"))
+	if !h.auth.Check(key) {
+		render(w, http.StatusUnauthorized, pageData{Login: true, Error: "Invalid API key"})
+		return
+	}
+	auth.SetCookie(w, r, key)
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+func (h *handler) logout(w http.ResponseWriter, r *http.Request) {
+	auth.ClearCookie(w, r)
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
 func (h *handler) index(w http.ResponseWriter, r *http.Request) {
-	data := pageData{Input: strings.TrimSpace(r.URL.Query().Get("q"))}
+	if !h.auth.Authorized(r) {
+		render(w, http.StatusOK, pageData{Login: true})
+		return
+	}
+	data := pageData{Logout: h.auth.Required(), Input: strings.TrimSpace(r.URL.Query().Get("q"))}
 	start := time.Now()
 
 	switch {
@@ -94,7 +123,10 @@ func (h *handler) index(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	data.Elapsed = time.Since(start)
+	render(w, http.StatusOK, data)
+}
 
+func render(w http.ResponseWriter, status int, data pageData) {
 	var buf bytes.Buffer
 	if err := pageTmpl.Execute(&buf, data); err != nil {
 		slog.Error("render page", "err", err)
@@ -103,5 +135,6 @@ func (h *handler) index(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
 	w.Write(buf.Bytes())
 }
