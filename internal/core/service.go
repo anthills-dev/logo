@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"math"
 	"net"
 	"net/url"
 	"strings"
@@ -225,20 +226,32 @@ func (s *Service) LookupQuery(ctx context.Context, rawQuery string) (*QueryResul
 		return nil, err
 	}
 
-	pick := -1
+	pick, best := -1, 0.0
 	for i, r := range results {
-		if r != nil && r.Best != nil {
-			pick = i
-			break
+		if r == nil {
+			continue
 		}
-		if r != nil && pick < 0 {
-			pick = i
+		if total := top[i].Score * logoQuality(r.Best); pick < 0 || total > best {
+			pick, best = i, total
 		}
 	}
 	if pick >= 0 {
 		qr.Result, qr.Cached = results[pick], cached[pick]
 	}
 	return qr, nil
+}
+
+const fullQualitySide = 128
+
+func logoQuality(c *Candidate) float64 {
+	if c == nil {
+		return 0
+	}
+	side := min(c.Width, c.Height)
+	if side <= 1 {
+		return 0
+	}
+	return min(1, math.Log2(float64(side))/math.Log2(fullQualitySide))
 }
 
 func (s *Service) CacheStats() (items int, used, max int64) {
