@@ -1,0 +1,9 @@
+services:
+  logoproxy:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./run_tree:/app/run_tree

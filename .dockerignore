@@ -1,0 +1,9 @@
+.git
+.env
+tmp
+run_tree
+pb_data
+*.db
+*.db-wal
+*.db-shm
+docker-compose*.yml

@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -57,7 +58,12 @@ func main() {
 		MaxResults: envInt("QUERY_MAX_RESULTS", 10),
 	})
 	finder := site.NewFinder(netx.New(fetchTimeout), envInt("MAX_CANDIDATES", 8), envInt("FETCH_PARALLELISM", 4))
-	db, err := store.Open(envString("DB_PATH", "logoproxy.db"), envInt("CACHE_MAX_ENTRIES", 10000))
+	dataDir := envString("DATA_DIR", "run_tree")
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		slog.Error("create data dir", "err", err)
+		os.Exit(1)
+	}
+	db, err := store.Open(envString("DB_PATH", filepath.Join(dataDir, "logoproxy.db")), envInt("CACHE_MAX_ENTRIES", 10000))
 	if err != nil {
 		slog.Error("open store", "err", err)
 		os.Exit(1)
@@ -65,7 +71,7 @@ func main() {
 	defer db.Close()
 	svc := core.NewService(cfg, finder, resolver, db)
 
-	app := pocketbase.New()
+	app := pocketbase.NewWithConfig(pocketbase.Config{DefaultDataDir: filepath.Join(dataDir, "pb_data")})
 	authn := auth.New(keys.NewStore(app), envBool("AUTH_REQUIRED", true))
 
 	app.OnServe().BindFunc(func(se *pbcore.ServeEvent) error {
